@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -63,29 +64,27 @@ class OrderServiceTest {
     }
 
     @Test
-    @DisplayName("新增订单 - 应自动设置时间戳")
-    void shouldSetTimestamps_WhenSaving() {
-        Order newOrder = new Order();
-        newOrder.setOrderNo("DS20240601099");
-        newOrder.setCustomerName("新客户");
-        newOrder.setItems("测试商品");
-        newOrder.setAmount(100.00);
-        orderService.save(newOrder);
-        assertNotNull(newOrder.getCreateTime());
-        assertNotNull(newOrder.getUpdateTime());
-        verify(orderMapper).insert(newOrder);
-    }
-
-    @Test
-    @DisplayName("修改订单 - 应更新修改时间")
-    void shouldUpdateTimestamp_WhenUpdating() {
+    @DisplayName("修改订单 - 只更新联系信息，且带原状态条件（与并发流转互斥）")
+    void shouldUpdateOnlyContact_WithStatusCondition() {
         when(orderMapper.getById(1)).thenReturn(testOrder);
+        when(orderMapper.updateContact(1, 1, null, null, "上海市")).thenReturn(1);
         Order toUpdate = new Order();
         toUpdate.setId(1);
         toUpdate.setAddress("上海市");
         orderService.update(toUpdate);
-        assertNotNull(toUpdate.getUpdateTime());
-        verify(orderMapper).updateById(toUpdate);
+        verify(orderMapper).updateContact(1, 1, null, null, "上海市");
+    }
+
+    @Test
+    @DisplayName("修改订单 - 读出整单原样提交（明细 / 金额 / 订单号未变）可以只改地址；金额不同写法视为同值")
+    void shouldAcceptReadModifyWrite_WhenProtectedFieldsUnchanged() {
+        when(orderMapper.getById(1)).thenReturn(testOrder);
+        when(orderMapper.updateContact(anyInt(), any(), any(), any(), any())).thenReturn(1);
+        Order toUpdate = copyOf(testOrder);
+        toUpdate.setAmount(38.0);          // 38.00 与 38.0 同值
+        toUpdate.setAddress("北京市海淀区");
+        orderService.update(toUpdate);
+        verify(orderMapper).updateContact(1, 1, "测试用户", "13800000001", "北京市海淀区");
     }
 
     @Test
@@ -96,7 +95,77 @@ class OrderServiceTest {
         toUpdate.setId(1);
         toUpdate.setStatus(4);
         assertThrows(BusinessException.class, () -> orderService.update(toUpdate));
-        verify(orderMapper, never()).updateById(any());
+        verify(orderMapper, never()).updateContact(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("修改订单 - 明细不可修改（否则取消时会按改过的明细回补库存）")
+    void shouldRejectItemsChange() {
+        when(orderMapper.getById(1)).thenReturn(testOrder);
+        Order toUpdate = copyOf(testOrder);
+        toUpdate.setItems("[{\"productId\":1,\"productName\":\"草莓慕斯\",\"price\":38.0,\"qty\":99}]");
+        BusinessException e = assertThrows(BusinessException.class, () -> orderService.update(toUpdate));
+        assertTrue(e.getMessage().contains("明细"));
+        verify(orderMapper, never()).updateContact(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("修改订单 - 金额不可修改（完成时按金额发积分、营收按金额统计）")
+    void shouldRejectAmountChange() {
+        when(orderMapper.getById(1)).thenReturn(testOrder);
+        Order toUpdate = copyOf(testOrder);
+        toUpdate.setAmount(0.01);
+        BusinessException e = assertThrows(BusinessException.class, () -> orderService.update(toUpdate));
+        assertTrue(e.getMessage().contains("金额"));
+        verify(orderMapper, never()).updateContact(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("修改订单 - 订单号不可修改")
+    void shouldRejectOrderNoChange() {
+        when(orderMapper.getById(1)).thenReturn(testOrder);
+        Order toUpdate = copyOf(testOrder);
+        toUpdate.setOrderNo("DS20990101000000000000");
+        assertThrows(BusinessException.class, () -> orderService.update(toUpdate));
+        verify(orderMapper, never()).updateContact(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("修改订单 - 已完成 / 已取消的订单不可修改")
+    void shouldRejectUpdatingTerminalOrders() {
+        for (int terminal : new int[]{4, 5}) {
+            testOrder.setStatus(terminal);
+            when(orderMapper.getById(1)).thenReturn(testOrder);
+            Order toUpdate = new Order();
+            toUpdate.setId(1);
+            toUpdate.setAddress("上海市");
+            assertThrows(BusinessException.class, () -> orderService.update(toUpdate), "status=" + terminal);
+        }
+        verify(orderMapper, never()).updateContact(anyInt(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("修改订单 - 读取后状态被并发流转改变（条件更新 0 行）→ 拒绝")
+    void shouldRejectWhenStatusChangedConcurrently() {
+        when(orderMapper.getById(1)).thenReturn(testOrder);
+        when(orderMapper.updateContact(anyInt(), any(), any(), any(), any())).thenReturn(0);
+        Order toUpdate = new Order();
+        toUpdate.setId(1);
+        toUpdate.setAddress("上海市");
+        assertThrows(BusinessException.class, () -> orderService.update(toUpdate));
+    }
+
+    private static Order copyOf(Order source) {
+        Order o = new Order();
+        o.setId(source.getId());
+        o.setOrderNo(source.getOrderNo());
+        o.setCustomerName(source.getCustomerName());
+        o.setPhone(source.getPhone());
+        o.setItems(source.getItems());
+        o.setAmount(source.getAmount());
+        o.setStatus(source.getStatus());
+        o.setAddress(source.getAddress());
+        return o;
     }
 
     @Test

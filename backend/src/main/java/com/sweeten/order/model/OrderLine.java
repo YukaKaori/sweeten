@@ -1,6 +1,7 @@
 package com.sweeten.order.model;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,6 +27,8 @@ public class OrderLine {
     @DecimalMin(value = "0.01")
     private Double price;
 
-    @Min(1)
+    @NotNull(message = "商品数量不能为空")
+    @Min(value = 1, message = "商品数量至少为1")
+    @Max(value = 9999, message = "单品数量超出上限")
     private Integer qty;
 }

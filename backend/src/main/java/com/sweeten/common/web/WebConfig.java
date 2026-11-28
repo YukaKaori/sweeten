@@ -2,6 +2,7 @@ package com.sweeten.common.web;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -16,6 +17,7 @@ import java.util.Arrays;
  * 不再对任意来源开放。认证用的是请求头 token 而非 Cookie，因此不开启 allowCredentials。
  */
 @Configuration
+@Import({RateLimiter.class, ClientIpResolver.class})
 public class WebConfig implements WebMvcConfigurer {
 
     private final RateLimitInterceptor rateLimitInterceptor;

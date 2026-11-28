@@ -33,9 +33,14 @@ pagehelper:
   helper-dialect: mysql
 
 # 缓存默认关闭：各测试类使用不同 H2 库，共享 Redis 会互相串数据；RedisCacheIntegrationTest 单独开启
+# 顾客商城限流默认关闭：同一测试上下文内大量 /mobile/** 调用来自同一个模拟 IP，会互相占用额度；
+# 限流行为由 StorefrontRateLimitTest 单独开启验证（登录限流始终开启，见 SecurityHardeningTest）
 app:
   cache:
     enabled: false
+  rate-limit:
+    storefront:
+      enabled: false
 
 # 关闭 OSS 自动配置（测试不需要）
 aliyun:

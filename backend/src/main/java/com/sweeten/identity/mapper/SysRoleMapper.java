@@ -35,6 +35,15 @@ public interface SysRoleMapper {
     Integer selectRoleIdByCode(String roleCode);
 
     /**
+     * 拥有某角色且账号仍存在的全部员工 ID（如当前全部有效超级管理员；排除历史遗留的孤立绑定）
+     */
+    @Select("select ur.user_id from sys_user_role ur " +
+            "join sys_role r on ur.role_id = r.id " +
+            "join emp e on ur.user_id = e.id " +
+            "where r.code = #{roleCode} order by ur.user_id")
+    List<Integer> selectUserIdsByRoleCode(String roleCode);
+
+    /**
      * 给用户绑定角色 (新增员工时绑定默认角色)
      */
     @Insert("insert into sys_user_role(user_id, role_id) values (#{userId}, #{roleId})")

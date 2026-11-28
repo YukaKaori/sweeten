@@ -10,7 +10,7 @@
 | 脚本 | 依赖 | 检查内容 |
 |---|---|---|
 | `api-smoke.mjs` | Node 20+ | 员工登录与权限、商城菜单 / 详情、服务端核价下单与扣库存、下单事件注册会员与新人券、查单、履约流转与积分、全部统计接口、审计日志 |
-| `browser-smoke.mjs` | Node 20+、Chrome、`puppeteer-core`（在 `frontend/` 执行 `npm i -D puppeteer-core`） | 本地存储键迁移、工作台登录与全部页面、商城菜单 → 结算 → 成功页 → 我的订单 → 会员中心、`/mobile.html` 跳转、404；并统计控制台错误 |
+| `browser-smoke.mjs` | Node 20+、Chrome / Chromium、`puppeteer-core`（已在 `frontend/package.json` 的 `devDependencies` 中声明） | 本地存储键迁移、工作台登录与全部页面、商城菜单 → 结算 → 成功页 → 我的订单 → 会员中心、`/mobile.html` 跳转、404；并统计控制台错误 |
 | `diff-openapi.mjs` | Node 20+ | 比较两个后端版本的 `/v3/api-docs`：路径、方法、参数与请求体字段 |
 
 ```bash

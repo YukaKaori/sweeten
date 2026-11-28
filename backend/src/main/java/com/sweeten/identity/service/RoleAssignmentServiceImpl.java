@@ -4,10 +4,13 @@ import com.sweeten.identity.mapper.SysRoleMapper;
 import com.sweeten.identity.security.PermissionAspect;
 import com.sweeten.identity.security.UserRoleLoader;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Optional;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RoleAssignmentServiceImpl implements RoleAssignmentService {
@@ -15,17 +18,27 @@ public class RoleAssignmentServiceImpl implements RoleAssignmentService {
     private final SysRoleMapper sysRoleMapper;
     private final UserRoleLoader userRoleLoader;
 
-    /**
-     * 灰度期默认绑定 super_admin，与存量员工行为一致。
-     * 注意：manager 角色拥有 emp:emp:create，灰度退出前必须把这里改为按 job 映射（见 sql/schema/rbac_init.sql 文末），
-     * 否则新增员工即可获得超级管理员权限。
-     */
     @Override
-    public void assignDefaultRole(Integer userId) {
-        Integer defaultRoleId = sysRoleMapper.selectRoleIdByCode(PermissionAspect.SUPER_ADMIN);
-        if (defaultRoleId != null) {
-            sysRoleMapper.insertUserRole(userId, defaultRoleId);
+    public Optional<String> assignDefaultRole(Integer userId, Integer job) {
+        Optional<String> role = DefaultRolePolicy.roleFor(job);
+        if (role.isEmpty()) {
+            log.warn("新员工 {} 的职位 {} 没有对应的默认角色，未分配任何角色（登录后无业务权限，需由管理员授权）", userId, job);
+            return Optional.empty();
         }
+        Integer roleId = sysRoleMapper.selectRoleIdByCode(role.get());
+        if (roleId == null) {
+            log.error("角色 {} 不存在（是否未执行 sql/schema/rbac_init.sql？），新员工 {} 未分配角色", role.get(), userId);
+            return Optional.empty();
+        }
+        sysRoleMapper.insertUserRole(userId, roleId);
+        userRoleLoader.evict(List.of(userId));
+        log.info("新员工 {} 按职位 {} 分配默认角色 {}", userId, job, role.get());
+        return role;
+    }
+
+    @Override
+    public List<Integer> superAdminIds() {
+        return sysRoleMapper.selectUserIdsByRoleCode(PermissionAspect.SUPER_ADMIN);
     }
 
     @Override

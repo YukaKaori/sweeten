@@ -57,15 +57,24 @@ class OrderMapperTest {
     }
 
     @Test
-    @DisplayName("修改订单 - 应更新字段")
-    void shouldUpdateById() {
-        Order o = orderMapper.getById(1);
-        assertNotNull(o);
-        o.setStatus(2);
-        o.setUpdateTime(LocalDateTime.now());
-        orderMapper.updateById(o);
-        Order updated = orderMapper.getById(1);
-        assertEquals(2, (int) updated.getStatus());
+    @DisplayName("修改联系信息 - 只改联系人/电话/地址，明细、金额、状态不受影响")
+    void shouldUpdateContactOnly() {
+        Order before = orderMapper.getById(2); // 制作中(2)
+        assertEquals(1, orderMapper.updateContact(2, 2, "新联系人", "13911112222", "上海市浦东新区"));
+        Order after = orderMapper.getById(2);
+        assertEquals("新联系人", after.getCustomerName());
+        assertEquals("13911112222", after.getPhone());
+        assertEquals("上海市浦东新区", after.getAddress());
+        assertEquals(before.getItems(), after.getItems());
+        assertEquals(before.getAmount(), after.getAmount());
+        assertEquals(before.getStatus(), after.getStatus());
+    }
+
+    @Test
+    @DisplayName("修改联系信息 - 原状态不匹配（已被并发流转）时不更新")
+    void shouldNotUpdateContact_WhenStatusChanged() {
+        assertEquals(0, orderMapper.updateContact(2, 1, "新联系人", null, null)); // 实际状态为 2
+        assertNotEquals("新联系人", orderMapper.getById(2).getCustomerName());
     }
 
     @Test

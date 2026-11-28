@@ -31,4 +31,11 @@ public interface AccountMapper {
 
     @Update("update emp set password = #{passwordHash}, update_time = now() where id = #{id}")
     int updatePassword(@Param("id") Integer id, @Param("passwordHash") String passwordHash);
+
+    /**
+     * 密码格式迁移专用：只有密码仍是读取时的明文才写入哈希（迁移期间员工在运行中的系统里改过密码则返回 0、不覆盖）
+     */
+    @Update("update emp set password = #{passwordHash}, update_time = now() where id = #{id} and password = #{plaintext}")
+    int migratePassword(@Param("id") Integer id, @Param("plaintext") String plaintext,
+                        @Param("passwordHash") String passwordHash);
 }

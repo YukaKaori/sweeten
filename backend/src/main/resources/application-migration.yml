@@ -1,12 +1,56 @@
-# 密码迁移专用配置
-# 使用方法：java -jar app.jar --spring.profiles.active=migration
+# =====================================================================
+# 员工密码迁移（明文 → BCrypt）—— 一次性命令，步骤见 docs/runbooks/PASSWORD_MIGRATION.md
+#
+#   预览（默认，不修改数据）：java -jar sweeten-server.jar --spring.profiles.active=migration
+#   执行：PASSWORD_MIGRATION_MODE=execute java -jar sweeten-server.jar --spring.profiles.active=migration
+#   校验：PASSWORD_MIGRATION_MODE=verify  java -jar sweeten-server.jar --spring.profiles.active=migration
+#
+# 只单独使用本 profile（不要与 prod 或其它 profile 组合）：
+#   - 不启动 HTTP 服务，执行完自动退出；退出码 0=成功 1=有账号写入失败 2=拒绝执行（配置不安全 / 模式未知）3=仍有明文
+#   - 不打印 SQL（开发配置的 StdOutImpl 会把账号行连同密码打到控制台），日志只含用户名与数量
+#   - 数据库连接必须显式提供 DB_URL / DB_USERNAME / DB_PASSWORD（没有默认值，避免误连本机开发库）
+# =====================================================================
 
 spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
   password:
     migration:
       enabled: true
 
-# 日志级别调整，显示迁移详情
+app:
+  cache:
+    enabled: false
+  password-migration:
+    mode: ${PASSWORD_MIGRATION_MODE:preview}
+
+# 非 Web 一次性命令不需要接口文档与对象存储（Knife4j 在非 Web 上下文中若保持开启会因缺少 SpringDoc Web Bean 启动失败）
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+knife4j:
+  enable: false
+
+aliyun:
+  oss:
+    endpoint:
+    bucketName:
+    region:
+
+mybatis:
+  configuration:
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
 logging:
   level:
-    com.sweeten.identity.security.PasswordMigrationRunner: DEBUG
+    root: warn
+    org.springframework.jdbc.support.JdbcTransactionManager: warn
+    com.sweeten.identity.security.PasswordMigrationRunner: info

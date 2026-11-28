@@ -30,7 +30,7 @@ public interface DessertMapper {
     void insert(Dessert dessert);
 
     //修改甜品
-    void updateById(Dessert dessert);
+    int updateById(Dessert dessert);
 
     //删除甜品
     @Delete("delete from dessert where id = #{id}")

@@ -1,5 +1,6 @@
 package com.sweeten.catalog.model;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.*;
 import lombok.Data;
 
@@ -37,6 +38,14 @@ public class Dessert {
 
     @Min(value = 0, message = "库存不能为负数")
     private Integer stock;
+
+    /**
+     * 只用于修改（PUT /desserts）：编辑表单打开时看到的库存。与 stock 一起提交时，只有数据库里的库存
+     * 仍等于该值才写入新库存，否则拒绝——防止表单打开期间顾客下单扣减的库存被旧值覆盖。不是数据库列，也不会出现在响应里。
+     */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @Min(value = 0, message = "库存不能为负数")
+    private Integer expectedStock;
 
     @Min(value = 0, message = "状态值无效")
     @Max(value = 1, message = "状态值无效")

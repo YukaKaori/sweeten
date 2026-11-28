@@ -65,11 +65,11 @@
 ## 测试
 
 ```bash
-mvn -f backend/pom.xml test        # 后端：只使用 H2 内存库，不会连接本机 MySQL
-cd frontend && npx eslint src --ext .vue,.js
+mvn -f backend/pom.xml test        # 后端：只使用 H2 内存库，不会连接本机 MySQL / Redis / OSS
+cd frontend && npm run typecheck && npm run lint && npm run build
 ```
 
-端到端冒烟检查（会写入测试订单，只能指向本地 / 一次性环境）见 [scripts/README.md](scripts/README.md)。
+GitHub Actions 持续集成（`.github/workflows/ci.yml`）在每次推送与 PR 时自动运行上述门禁及基于 H2 内存库的 API / 无头浏览器端到端冒烟检查。本地冒烟说明见 [scripts/README.md](scripts/README.md)。
 
 ## 配置与密钥
 

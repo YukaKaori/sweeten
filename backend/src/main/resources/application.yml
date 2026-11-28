@@ -92,6 +92,11 @@ app:
   security:
     # 仅当部署在会覆盖 X-Forwarded-For 的反向代理之后才设为 true（登录限流按真实客户端 IP 计数）
     trust-forwarded-for: ${TRUST_FORWARDED_FOR:false}
+  rate-limit:
+    # 顾客商城敏感接口（会员资料、积分兑换、查单、下单）按 IP 与手机号限流，规则见 storefront.web.StorefrontGuard。
+    # 进程内计数，仅适用于单实例部署（见 docs/DEPLOYMENT.md）；生产不要关闭
+    storefront:
+      enabled: true
   cache:
     breaker-open-seconds: 30
     # 缓存键统一加应用前缀（多个环境/应用共用一个 Redis 时互不干扰）

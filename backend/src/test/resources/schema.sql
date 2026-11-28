@@ -172,3 +172,40 @@ CREATE TABLE IF NOT EXISTS member_coupon (
     expire_at TIMESTAMP NOT NULL,
     order_id INT
 );
+
+-- 评价 / 客户档案 / 原料库存（补齐与 schema_baseline.sql 的 18 张表对齐，供完整功能与 H2 冒烟测试使用）
+CREATE TABLE IF NOT EXISTS comments (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    dessert_id INT NOT NULL,
+    content VARCHAR(500) NOT NULL,
+    rating INT NOT NULL DEFAULT 5,
+    user_id INT,
+    username VARCHAR(20),
+    avatar_bg VARCHAR(20),
+    created_at TIMESTAMP NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    name VARCHAR(30) NOT NULL,
+    phone VARCHAR(20) NOT NULL,
+    gender INT DEFAULT 1,
+    address VARCHAR(200),
+    remark VARCHAR(100),
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS inventory (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    name VARCHAR(30) NOT NULL,
+    category VARCHAR(20) NOT NULL,
+    stock INT NOT NULL DEFAULT 0,
+    unit VARCHAR(10) NOT NULL DEFAULT 'kg',
+    safety_threshold INT NOT NULL DEFAULT 10,
+    supplier VARCHAR(50),
+    expiry_date DATE,
+    remark VARCHAR(100),
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

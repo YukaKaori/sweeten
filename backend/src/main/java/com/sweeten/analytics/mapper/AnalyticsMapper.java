@@ -67,6 +67,6 @@ public interface AnalyticsMapper {
             "from emp group by job order by total")
     List<Map<String, Object>> countStaffByJob();
 
-    @Select("select if(gender = 1, '男', '女') name, count(*) value from emp group by gender")
+    @Select("select (case when gender = 1 then '男' else '女' end) as name, count(*) as `value` from emp group by gender")
     List<Map<String, Object>> countStaffByGender();
 }

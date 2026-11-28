@@ -43,8 +43,9 @@ npm run dev
 ## 其他命令
 
 ```bash
+npm run typecheck                # 类型与组件模板检查（vue-tsc --noEmit）
+npm run lint                     # 代码检查（ESLint，自动忽略 dist/）
 npm run build                    # 构建生产版本（输出 dist/）
-npx eslint src --ext .vue,.js    # 代码检查
 npm run format                   # 格式化
 python scripts/brand/build_brand_assets.py --skip-logo   # 改了 config/brand.js 的展示文案后，重新生成品牌字体子集
 python scripts/brand/build_brand_assets.py               # 重新生成全部标志、图标与字体子集（见 BRAND.md 1.8）

@@ -1,0 +1,151 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend Compile & Tests (Java 21 + H2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Compile and run backend test suite (H2 in-memory only)
+        run: mvn -B -ntp -f backend/pom.xml test
+
+      - name: Package executable server JAR
+        run: mvn -B -ntp -f backend/pom.xml package -DskipTests
+
+  frontend:
+    name: Frontend Typecheck, Lint & Production Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies from lockfile
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Upload built frontend dist for smoke check
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweeten-web-dist
+          path: frontend/dist
+          retention-days: 1
+
+  smoke:
+    name: API & Headless Browser Smoke (In-Memory H2)
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies for Vite preview & Puppeteer
+        run: npm --prefix frontend ci
+
+      - name: Download built frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: sweeten-web-dist
+          path: frontend/dist
+
+      - name: Build H2 test-guarded runtime classpath
+        run: mvn -B -ntp -f backend/pom.xml test-compile dependency:build-classpath -DincludeScope=test -Dmdep.outputFile=target/test-cp.txt
+
+      - name: Run API and headless browser smoke checks against isolated H2
+        env:
+          CI: 'true'
+          VITE_API_PROXY_TARGET: 'http://127.0.0.1:8080'
+        run: |
+          CP="backend/target/test-classes:backend/target/classes:$(cat backend/target/test-cp.txt)"
+          java -cp "$CP" com.sweeten.SweetenApplication \
+            --spring.profiles.active=test \
+            --server.address=127.0.0.1 \
+            --server.port=8080 \
+            --spring.datasource.url='jdbc:h2:mem:cismoke;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;NON_KEYWORDS=BEGIN,END' \
+            --spring.sql.init.schema-locations='classpath:schema.sql' \
+            --spring.sql.init.data-locations='classpath:data.sql,file:backend/sql/schema/rbac_init.sql,classpath:smoke-seed.sql' \
+            > /tmp/sweeten-backend.log 2>&1 &
+          BACKEND_PID=$!
+          trap 'kill $BACKEND_PID $PREVIEW_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/mobile/categories >/dev/null 2>&1; then
+              break
+            fi
+            if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+              cat /tmp/sweeten-backend.log
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/mobile/categories >/dev/null
+
+          node scripts/smoke/api-smoke.mjs http://127.0.0.1:8080
+
+          (cd frontend && npx vite preview --host 127.0.0.1 --port 4173 --strictPort) > /tmp/sweeten-preview.log 2>&1 &
+          PREVIEW_PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/m >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4173/m >/dev/null
+
+          SWEETEN_WEB=http://127.0.0.1:4173 node scripts/smoke/browser-smoke.mjs

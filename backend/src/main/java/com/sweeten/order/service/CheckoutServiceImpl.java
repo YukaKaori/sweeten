@@ -45,6 +45,7 @@ public class CheckoutServiceImpl implements CheckoutService {
      * 若要启用新前缀，需同时确认前端查单输入、对账与报表口径。
      */
     static final String ORDER_NO_PREFIX = "DS";
+    static final int MAX_ITEM_QTY = 9_999;
     private static final int ORDER_NO_MAX_ATTEMPTS = 5;
 
     private final OrderMapper orderMapper;
@@ -55,13 +56,23 @@ public class CheckoutServiceImpl implements CheckoutService {
     @Transactional(rollbackFor = {Exception.class})
     @Override
     public Order placeOrder(CheckoutRequest request) {
-        // 1. 合并同一商品的多行（客户端异常提交时防止绕过库存校验）
+        // 1. 合并同一商品的多行（客户端异常提交时防止绕过库存校验，同时防超大整数相加溢出为负数）
         Map<Integer, Integer> qtyById = new LinkedHashMap<>();
         for (OrderLine item : request.getItems()) {
+            if (item.getProductId() == null) {
+                throw new BusinessException("商品ID不能为空");
+            }
             if (item.getQty() == null || item.getQty() < 1) {
                 throw new BusinessException("商品数量至少为 1");
             }
-            qtyById.merge(item.getProductId(), item.getQty(), Integer::sum);
+            if (item.getQty() > MAX_ITEM_QTY) {
+                throw new BusinessException("单品购买数量超出上限");
+            }
+            int merged = qtyById.getOrDefault(item.getProductId(), 0) + item.getQty();
+            if (merged > MAX_ITEM_QTY) {
+                throw new BusinessException("单品购买数量超出上限");
+            }
+            qtyById.put(item.getProductId(), merged);
         }
 
         // 2. 逐个商品按库内价格核算并扣减库存
@@ -76,6 +87,9 @@ public class CheckoutServiceImpl implements CheckoutService {
             }
             if (dessert.getStatus() == null || dessert.getStatus() != 1) {
                 throw new BusinessException("「" + dessert.getName() + "」已下架，请从购物车移除后再下单");
+            }
+            if (dessert.getPrice() == null || dessert.getPrice() <= 0) {
+                throw new BusinessException("「" + dessert.getName() + "」价格异常，暂时无法下单");
             }
             if (!dessertService.deductStock(productId, qty)) {
                 int left = dessert.getStock() == null ? 0 : Math.max(dessert.getStock(), 0);

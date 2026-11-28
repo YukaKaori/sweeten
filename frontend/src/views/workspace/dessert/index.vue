@@ -56,6 +56,8 @@ const defaultForm = {
   status: 1,
 }
 const form = reactive({ ...defaultForm })
+// 编辑表单打开时的库存：保存时据此判断库存是否被改动（见 submitForm）
+const originalStock = ref(null)
 
 const validateOriginalPrice = (rule, value, callback) => {
   if (value == null || value === '') return callback()
@@ -148,6 +150,7 @@ const openEdit = (row) => {
     image: row.image || '',
     status: row.status ?? 1,
   })
+  originalStock.value = row.stock ?? 0
   dialogVisible.value = true
 }
 
@@ -194,6 +197,12 @@ const submitForm = async () => {
       description: form.description?.trim() || '',
       image: form.image?.trim() || undefined,
       originalPrice: form.originalPrice ?? undefined,
+    }
+    if (isEdit.value) {
+      // 库存会被顾客下单实时扣减：没改库存就不回写（不覆盖表单打开期间的扣减）；
+      // 改了库存则带上打开时的值，后端只在库存未变时写入，否则提示刷新
+      if (form.stock === originalStock.value) delete payload.stock
+      else payload.expectedStock = originalStock.value
     }
     const result = await (isEdit.value ? updateApi(payload) : addApi(payload))
     if (result.code) {

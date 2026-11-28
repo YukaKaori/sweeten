@@ -29,8 +29,11 @@ public interface OrderMapper {
             "values(#{orderNo}, #{customerName}, #{phone}, #{items}, #{amount}, #{status}, #{address}, #{createTime}, #{updateTime})")
     void insert(Order order);
 
-    //修改订单
-    void updateById(Order order);
+    //修改进行中订单的联系信息（只改联系人 / 电话 / 地址；带原状态条件，与并发的状态流转互斥）。
+    //订单没有"整单更新"的写法：明细、金额、状态、订单号在下单后不可修改（2026-11-01 M1）
+    int updateContact(@Param("id") Integer id, @Param("expectedStatus") Integer expectedStatus,
+                      @Param("customerName") String customerName, @Param("phone") String phone,
+                      @Param("address") String address);
 
     //状态流转（带原状态条件，防止并发下重复流转/重复回补库存）
     @Update("update orders set status = #{toStatus}, update_time = now() where id = #{id} and status = #{fromStatus}")

@@ -80,7 +80,7 @@ backend/
 │   ├── application.yml / application-prod.yml / application-migration.yml
 │   └── mapper/<module>/*.xml       # MyBatis XML，按模块存放
 ├── src/test/                       # JUnit 5；只用 H2 内存库
-├── sql/                            # schema / seed / migrations / archive，见 sql/README.md
+├── sql/                            # schema / ops / seed / migrations / archive，见 sql/README.md
 └── docker-compose.yml              # 本地 MySQL 8 + Redis
 ```
 
@@ -138,8 +138,7 @@ prod 下 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`JWT_SECRET` 必须通过环
 ## 已知限制
 
 - 顾客商城的会员只靠手机号识别，没有短信验证；没有接入支付；下单时还不能使用优惠券
-- 前端已按权限码隐藏无权限的菜单与操作，但鉴权始终以后端为准；没有角色管理界面
-- 灰度期所有员工都绑定 `super_admin`，退出灰度的 SQL 在 `sql/schema/rbac_init.sql` 文末（执行前需改写，见部署说明）；新员工默认角色在 `RoleAssignmentServiceImpl`
+- 前端已按权限码隐藏无权限的菜单与操作，鉴权始终以后端 `@RequirePermission` 为准；新员工按职位获得最小权限角色（`DefaultRolePolicy`，不含 `super_admin`），授予超级管理员与存量库退出全员 `super_admin` 灰度统一通过 `sql/ops/` 脚本受控执行（暂无角色管理界面）
 
 ## 许可证
 

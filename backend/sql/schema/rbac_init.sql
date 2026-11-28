@@ -1,7 +1,6 @@
 -- =============================================================
--- RBAC 权限体系初始化脚本 (ARCHITECTURE_PLAN §2.3.2 Phase 1)
+-- RBAC 参考数据初始化：角色、权限码、角色-权限映射 (ARCHITECTURE_PLAN §2.3.2 Phase 1)
 -- 执行库: dessertshop
--- 回滚脚本: rbac_rollback.sql
 --
 -- 角色划分 (§2.3.1):
 --   super_admin 超级管理员/店长  全部权限 (切面短路放行, 同时种子全量权限便于审计)
@@ -10,8 +9,12 @@
 --   warehouse   仓管/后厨       首页、库存、甜品(只读)
 --   finance     财务            首页、报表、订单(只读)
 --
--- 灰度策略: 全员额外绑定 super_admin, 上线后行为与现状完全一致;
---           收紧时删除灰度绑定 (见文末"灰度退出"注释), job 映射的角色绑定保留。
+-- 2026-11-01 (M1) 起本脚本**只含参考数据**，可在任何环境重复执行：
+--   - 不再读写 sys_user_role，不会给任何员工绑定或解除角色，重复执行不会提权；
+--   - 原第 8 步 (按职位批量绑定) 与第 9 步 (灰度期全员绑定 super_admin) 是 2026-07 存量库的一次性迁移，
+--     已归档到 sql/archive/rbac_2026-07_user_role_bootstrap.sql，禁止再执行；
+--   - 授予 / 收回超级管理员、灰度退出等账号操作见 sql/ops/ (由管理员按 sql/README.md 有意识地执行)；
+--   - 新员工的默认角色由应用按职位分配 (identity 模块 DefaultRolePolicy，绝不自动授予 super_admin)。
 -- =============================================================
 
 -- ---------- 1. 角色表 ----------
@@ -151,28 +154,4 @@ WHERE r.code = 'finance' AND p.code IN (
     'order:order:list'
 );
 
--- ---------- 8. 用户-角色初始迁移 (emp.job → 角色) ----------
--- job: 1=经理 2=副经理 3=实习生 4=线上运营 5=财务出纳 (与前端 JOB_LIST 一致)
-INSERT IGNORE INTO sys_user_role (user_id, role_id)
-SELECT e.id, r.id
-FROM emp e
-JOIN sys_role r ON r.code = CASE e.job
-    WHEN 1 THEN 'super_admin'
-    WHEN 2 THEN 'manager'
-    WHEN 3 THEN 'warehouse'
-    WHEN 4 THEN 'cashier'
-    WHEN 5 THEN 'finance'
-END;
-
--- ---------- 9. 灰度: 全员额外绑定 super_admin (上线后行为与现状一致) ----------
-INSERT IGNORE INTO sys_user_role (user_id, role_id)
-SELECT e.id, (SELECT id FROM sys_role WHERE code = 'super_admin')
-FROM emp e;
-
--- =============================================================
--- 灰度退出 (确认前端 Phase 2 就绪后手动执行, 本脚本不执行):
--- DELETE ur FROM sys_user_role ur
---   JOIN sys_role r ON ur.role_id = r.id AND r.code = 'super_admin'
---   JOIN emp e ON ur.user_id = e.id
---  WHERE e.job IS NULL OR e.job <> 1;
--- =============================================================
+-- 本脚本到此结束：不包含任何员工的角色绑定（见文件头说明）。

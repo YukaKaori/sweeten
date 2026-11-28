@@ -33,6 +33,8 @@
             <if test="updateTime != null">update_time = #{updateTime},</if>
         </set>
         where id = #{id}
+        <!-- 库存乐观校验：只有库存仍是编辑表单打开时的值才写入（期间的下单扣减不会被旧值覆盖） -->
+        <if test="stock != null and expectedStock != null">and stock = #{expectedStock}</if>
     </update>
 
 </mapper>

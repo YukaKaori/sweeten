@@ -18,7 +18,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Optional;
 
 /**
@@ -26,7 +27,8 @@ import java.util.Optional;
  * <p>
  * 各环节的一致性约定（同一事务内完成，任一步失败整体回滚，可安全重试）：
  * <ul>
- *   <li>下单（CheckoutServiceImpl）：扣库存、记销量；查找/注册会员；<b>不发积分</b></li>
+ *   <li>下单（CheckoutServiceImpl，顾客商城与员工代客下单共用）：服务端核价、扣库存、记销量；查找/注册会员；<b>不发积分</b>。
+ *       这是创建订单的唯一路径，因此"明细是 JSON 且含 productId"的订单都扣过库存，取消时回补才是对的</li>
  *   <li>→ 已完成：发放积分、成长值、累计消费与订单数（每单只发一次，由 customer 模块监听 {@link OrderStatusChangedEvent} 完成）</li>
  *   <li>→ 已取消（仅待支付/待接单可取消）：回补商城订单扣减的库存；若该单曾发放积分（旧规则历史订单）则扣回</li>
  *   <li>重复提交同一目标状态：直接成功、无副作用；并发流转靠"带原状态条件的 update"保证只有一个请求生效</li>
@@ -59,27 +61,53 @@ public class OrderServiceImpl implements OrderService {
         return orderMapper.getByOrderNoAndPhone(orderNo, phone);
     }
 
-    @Transactional(rollbackFor = {Exception.class})
-    @Override
-    public void save(Order order) {
-        order.setCreateTime(LocalDateTime.now());
-        order.setUpdateTime(LocalDateTime.now());
-        orderMapper.insert(order);
-    }
-
+    /**
+     * 修改订单：只允许修改<b>进行中</b>订单的联系人、电话与地址（如顾客打错地址）。
+     * <p>
+     * 明细与金额在下单时由服务端按商品库核算并扣减了库存：之后若能修改，取消时会按改过的明细回补库存、
+     * 完成时会按改过的金额发放积分，因此一律不可修改；状态只能走 {@link #updateStatus}。
+     * 请求里带上这些字段时必须与当前值一致（兼容"读出整单 → 改地址 → 整单提交"的调用方式）。
+     * 写入带原状态条件，与并发的状态流转互斥（例如刚好被推进到已完成）。
+     */
     @Transactional(rollbackFor = {Exception.class})
     @Override
     public void update(Order order) {
+        if (order == null || order.getId() == null) {
+            throw new BusinessException("订单ID不能为空");
+        }
         Order current = orderMapper.getById(order.getId());
         if (current == null) {
             throw new NotFoundException("订单", order.getId());
+        }
+        OrderStatus status = OrderStatus.fromCode(current.getStatus()).orElse(null);
+        if (status == OrderStatus.COMPLETED || status == OrderStatus.CANCELLED) {
+            throw new BusinessException("已完成或已取消的订单不能修改");
         }
         // 状态只能经 PUT /orders/status 流转（那里负责库存/积分联动），整单修改不得绕过
         if (order.getStatus() != null && !order.getStatus().equals(current.getStatus())) {
             throw new BusinessException("请使用订单状态流转操作修改状态");
         }
-        order.setUpdateTime(LocalDateTime.now());
-        orderMapper.updateById(order);
+        if (order.getItems() != null && !order.getItems().equals(current.getItems())) {
+            throw new BusinessException("订单明细不能修改，如需调整请取消订单后重新下单");
+        }
+        if (order.getAmount() != null && !sameAmount(order.getAmount(), current.getAmount())) {
+            throw new BusinessException("订单金额由系统按商品价格计算，不能修改");
+        }
+        if (order.getOrderNo() != null && !order.getOrderNo().equals(current.getOrderNo())) {
+            throw new BusinessException("订单号不能修改");
+        }
+        if (orderMapper.updateContact(order.getId(), current.getStatus(),
+                order.getCustomerName(), order.getPhone(), order.getAddress()) == 0) {
+            throw new BusinessException("订单状态已被他人更新，请刷新后重试");
+        }
+    }
+
+    private static boolean sameAmount(Double a, Double b) {
+        if (a == null || b == null) {
+            return a == b;
+        }
+        return BigDecimal.valueOf(a).setScale(2, RoundingMode.HALF_UP)
+                .compareTo(BigDecimal.valueOf(b).setScale(2, RoundingMode.HALF_UP)) == 0;
     }
 
     @Transactional(rollbackFor = {Exception.class})
@@ -137,8 +165,9 @@ public class OrderServiceImpl implements OrderService {
             for (JsonNode line : objectMapper.readTree(items)) {
                 JsonNode productId = line.get("productId");
                 JsonNode qty = line.get("qty");
-                if (productId != null && productId.canConvertToInt() && qty != null && qty.asInt() > 0) {
-                    dessertService.restoreStock(productId.asInt(), qty.asInt());
+                if (productId != null && productId.isIntegralNumber() && productId.canConvertToInt() && productId.intValue() > 0
+                        && qty != null && qty.isIntegralNumber() && qty.canConvertToInt() && qty.intValue() > 0) {
+                    dessertService.restoreStock(productId.intValue(), qty.intValue());
                 }
             }
         } catch (Exception e) {

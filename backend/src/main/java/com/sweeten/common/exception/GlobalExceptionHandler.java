@@ -5,7 +5,9 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -132,6 +134,16 @@ public class GlobalExceptionHandler {
     public Result handleUnauthorizedException(UnauthorizedException e) {
         log.warn("未认证: {}", e.getMessage());
         return Result.unauthorized(e.getMessage());
+    }
+
+    /**
+     * 限流 (429)：统一提示语 + Retry-After 头，不透露具体规则与计数
+     */
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<Result> handleTooManyRequests(TooManyRequestsException e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(e.getRetryAfterSeconds()))
+                .body(Result.error(429, e.getMessage()));
     }
 
     /**

@@ -11,7 +11,9 @@ import com.sweeten.order.service.OrderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.annotation.Validated;
@@ -37,6 +39,7 @@ public class StorefrontController {
     private final DessertService dessertService;
     private final CheckoutService checkoutService;
     private final OrderService orderService;
+    private final StorefrontGuard guard;
 
     @Operation(summary = "商品列表", description = "获取顾客商城在售商品列表，支持按分类筛选（all/cake/bread/drink/dessert/icecream/snack/gift）")
     @GetMapping("/products")
@@ -114,12 +117,19 @@ public class StorefrontController {
         return Result.success(result);
     }
 
-    @Operation(summary = "顾客查单", description = "按订单号 + 下单手机号查询订单状态（两者都匹配才返回，仅返回订单本身字段）")
+    @Operation(summary = "顾客查单", description = "按订单号 + 下单手机号查询订单状态（两者都匹配才返回，仅返回订单本身字段）；"
+            + "订单号与手机号不匹配的失败查询按 IP 与手机号计数，超限返回 429")
     @GetMapping("/orders/{orderNo}")
     public Result getOrder(@Parameter(description = "订单号") @PathVariable String orderNo,
-                           @Parameter(description = "下单手机号") @RequestParam String phone) {
+                           @Parameter(description = "下单手机号") @RequestParam
+                           @Pattern(regexp = StorefrontMemberController.PHONE_REGEX,
+                                   message = StorefrontMemberController.PHONE_MESSAGE) String phone,
+                           HttpServletRequest request) {
+        guard.acquireByIp(request, StorefrontGuard.ORDER_LOOKUP_PER_IP);
+        guard.ensureLookupNotBlocked(request, phone);
         Order order = orderService.findByOrderNoAndPhone(orderNo, phone);
         if (order == null) {
+            guard.recordLookupFailure(request, phone);
             throw new NotFoundException("未找到该订单，请核对订单号与手机号");
         }
         Map<String, Object> m = new LinkedHashMap<>();
@@ -131,10 +141,14 @@ public class StorefrontController {
         return Result.success(m);
     }
 
-    @Operation(summary = "商城下单", description = "顾客提交订单（服务端按商品库价格重算金额并扣减库存），返回订单号")
+    @Operation(summary = "商城下单", description = "顾客提交订单（服务端按商品库价格重算金额并扣减库存），返回订单号；"
+            + "按 IP 与手机号限流，超限返回 429")
     @PostMapping("/orders")
-    public Result createOrder(@Valid @RequestBody CheckoutRequest request) {
-        log.info("商城下单: customer={}, amount={}", request.getCustomerName(), request.getTotalAmount());
+    public Result createOrder(@Valid @RequestBody CheckoutRequest request, HttpServletRequest httpRequest) {
+        guard.acquireByIp(httpRequest, StorefrontGuard.CHECKOUT_PER_IP, StorefrontGuard.CHECKOUT_PER_IP_HOURLY);
+        guard.acquireByPhone(request.getPhone(), StorefrontGuard.CHECKOUT_PER_PHONE);
+        log.info("商城下单: phone={}, amount={}", StorefrontMemberController.maskPhone(request.getPhone()),
+                request.getTotalAmount());
         Order order = checkoutService.placeOrder(request);
         return Result.success(Map.of("orderNo", order.getOrderNo(), "amount", order.getAmount(), "message", "下单成功"));
     }

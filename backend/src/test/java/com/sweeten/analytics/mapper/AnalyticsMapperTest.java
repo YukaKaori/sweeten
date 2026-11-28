@@ -72,4 +72,13 @@ class AnalyticsMapperTest {
         List<Object> titles = analyticsMapper.countStaffByJob().stream().map(r -> r.get("pos")).toList();
         assertTrue(titles.containsAll(List.of("经理", "副经理", "实习生")), titles.toString());
     }
+
+    @Test
+    @DisplayName("性别统计返回前端图表所需的 name 与 value 字段")
+    void staffByGenderReturnsNameAndValue() {
+        List<Map<String, Object>> rows = analyticsMapper.countStaffByGender();
+        assertEquals(1, rows.size());
+        assertEquals("男", rows.get(0).get("name"));
+        assertEquals(3L, ((Number) rows.get(0).get("value")).longValue());
+    }
 }

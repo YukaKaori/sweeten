@@ -208,7 +208,8 @@ onMounted(async () => {
       v-if="profile.exists"
       class="stats"
     >
-      <div><dt>累计消费</dt><dd class="sw-num">¥{{ formatCount(Math.round(member.totalSpent || 0)) }}</dd></div>
+      <!-- 会员资料按手机号查询、尚无身份验证（M2），接口不再返回累计消费金额 -->
+      <div><dt>成长值</dt><dd class="sw-num">{{ formatCount(member.growth) }}</dd></div>
       <div><dt>累计订单</dt><dd class="sw-num">{{ formatCount(member.orderCount) }}</dd></div>
       <div><dt>可用优惠券</dt><dd class="sw-num">{{ coupons.length }}</dd></div>
     </dl>

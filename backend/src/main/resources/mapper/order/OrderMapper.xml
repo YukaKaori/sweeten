@@ -26,18 +26,20 @@
         order by create_time desc
     </select>
 
-    <update id="updateById">
+    <!-- 只改联系信息；明细、金额、状态、订单号没有任何更新语句（见 OrderServiceImpl.update） -->
+    <update id="updateContact">
         update orders
         <set>
             <if test="customerName != null and customerName != ''">customer_name = #{customerName},</if>
             <if test="phone != null and phone != ''">phone = #{phone},</if>
-            <if test="items != null and items != ''">items = #{items},</if>
-            <if test="amount != null">amount = #{amount},</if>
-            <if test="status != null">status = #{status},</if>
             <if test="address != null and address != ''">address = #{address},</if>
-            <if test="updateTime != null">update_time = #{updateTime},</if>
+            update_time = now(),
         </set>
         where id = #{id}
+        <choose>
+            <when test="expectedStatus != null">and status = #{expectedStatus}</when>
+            <otherwise>and status is null</otherwise>
+        </choose>
     </update>
 
 </mapper>

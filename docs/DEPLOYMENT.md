@@ -37,7 +37,7 @@ mvn -f backend/pom.xml clean package -DskipTests
 | `OSS_ENDPOINT` / `OSS_BUCKET` / `OSS_REGION` | 可选 | 默认为现有 bucket（`https://oss-cn-beijing.aliyuncs.com`、`yuka-javaweb`、`cn-beijing`）；经营地域确定后按需更换 |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_DATABASE` | 可选 | 不内置默认密码 |
 | `CORS_ALLOWED_ORIGINS` | 可选 | 仅当前端与 API 不同源时填写（逗号分隔）；同源部署留空 = 不开放跨域 |
-| `TRUST_FORWARDED_FOR` | 可选 | 位于**会覆盖** `X-Forwarded-For` 的 Nginx 之后时设为 `true`，登录限流才能按真实客户端 IP 计数 |
+| `TRUST_FORWARDED_FOR` | 可选 | 位于**会覆盖** `X-Forwarded-For` 的 Nginx 之后时设为 `true`，登录与顾客商城公开接口限流才能按真实客户端 IP 计数 |
 
 prod profile 另外做了：关闭 SQL 日志（开发配置会把查询结果行——含密码哈希——打印到标准输出）、关闭接口文档与静态资源映射（`/doc.html`、`/v3/api-docs`、`/swagger-ui/**`、后端根路径的开发说明页均 404，已实测）、错误响应不回显异常信息。
 
@@ -55,13 +55,13 @@ java -jar sweeten-server.jar --spring.profiles.active=prod
 1. `CREATE DATABASE dessertshop DEFAULT CHARSET utf8mb4;`（库名可以不同，`DB_URL` 指向即可）
 2. `backend/sql/schema/schema_baseline.sql` —— 全部表结构（18 张表，由已验证的库导出并逐列比对）
 3. `backend/sql/schema/rbac_init.sql` —— 角色与权限码（建表语句为 `IF NOT EXISTS`，会被跳过）
-4. 创建第一个管理员（仓库不提供任何生产账号/密码）：用 BCrypt（cost 12）为自选的强密码生成哈希后执行
+4. 创建第一个管理员（仓库不提供任何生产账号/密码）：用 BCrypt（cost 12）为自选的强密码生成哈希插入 `emp` 后，使用 `backend/sql/ops/grant_super_admin.sql` 授予 `super_admin`，再用只读脚本 `backend/sql/ops/rbac_check.sql` 复核（应用内新增员工按职位仅分配最小权限角色，绝不自动授予 `super_admin`）：
    ```sql
-   INSERT INTO emp (username, password, name, gender, phone, create_time, update_time)
-   VALUES ('<管理员用户名>', '<BCrypt 哈希>', '<姓名>', 1, '<11位手机号>', NOW(), NOW());
-   INSERT INTO sys_user_role (user_id, role_id)
-   SELECT e.id, r.id FROM emp e JOIN sys_role r ON r.code = 'super_admin' WHERE e.username = '<管理员用户名>';
+   INSERT INTO emp (username, password, name, gender, phone, job, create_time, update_time)
+   VALUES ('<管理员用户名>', '<BCrypt 哈希>', '<姓名>', 1, '<11位手机号>', 1, NOW(), NOW());
+   -- 随后将 sql/ops/grant_super_admin.sql 中的 @target_username 改为 '<管理员用户名>' 执行授权，并用 sql/ops/rbac_check.sql 复核
    ```
+   存量库若仍处于全员绑定 `super_admin` 的灰度期，备份 `sys_user_role` 后填写保留名单 `@keep_admins` 执行 `backend/sql/ops/rbac_grey_exit.sql` 收紧权限（内置整表备份与一键回滚说明；名单未匹配任何真实员工时不会删除任何绑定）。
 5. `backend/sql/seed/` 下的演示数据（商品、订单、演示券、`admin / 123456`）**只用于本地与演示环境**，生产不要导入。
 
 > 2026-10-31 在一次性的隔离 MySQL 实例（独立数据目录与端口，不接触任何已有数据库）上演练：`sql/init_all.sql` 连续执行两次结果一致（18 张表、5 个角色、38 个权限码、17 款商品、23 笔演示订单、10 个券模板），随后以该库启动 `sweeten-server.jar` 完成登录、下单、履约、积分、报表的端到端检查。
@@ -123,6 +123,14 @@ server {
 
 > 早期配置中的 `location /mobile/ { proxy_pass http://127.0.0.1:8080; }` 只服务于已退役的 `mobile.html`（它直接请求 `/mobile/**`）。现在 `/mobile.html` 只是跳转到 `/m`，商城的全部请求都走 `/api/mobile/**`，该段可以删除；保留也不影响功能。
 
+### 限流与公开接口防护（单实例约束）
+
+当前登录接口（`POST /login`）与顾客商城敏感接口（`/mobile/member/**`、`GET /mobile/orders/{orderNo}`、`POST /mobile/orders`）共用进程内固定窗口计数器 `common.web.RateLimiter`（策略见 `storefront.web.StorefrontGuard`），超限统一返回 HTTP `429 Too Many Requests`、`Retry-After` 响应头与固定提示语：
+
+- **双维度防护**：同时按来源 IP（防单一出口批量枚举）与手机号（防换 IP 针对特定手机号枚举或刷单）计数；查单接口仅对「订单号 + 手机号不匹配」的失败查询计入惩罚阈值，不影响顾客批量刷新本人历史订单。
+- **为何在单门店试点阶段采用进程内计数**：本系统中 Redis 定位为**可选**只读加速缓存，故障时自动熔断放行（`FailFastCacheManager`）。若直接复用该可选连接做限流，Redis 未部署或抖动时要么退化为不限流（fail-open），要么变成单点硬依赖。进程内计数在单实例部署下零外部依赖、始终生效，并带过期窗口清理上限防内存膨胀。
+- **多实例部署限制与演进要求**：进程内计数**不跨 JVM 共享**（`UserRoleLoader` 的 30 秒角色缓存同理）。若未来水平扩展为 `N` 个后端实例，实际限流阈值会放大至约 `配置值 × N`。多实例部署前必须：(1) 将 `RateLimiter` 替换为基于高可用 Redis + Lua 原子脚本的共享计数实现；(2) 确保前置反向代理以 `$remote_addr` **覆盖** `X-Forwarded-For` 后再开启 `TRUST_FORWARDED_FOR=true`。
+
 ## 6. 前端生产构建
 
 - `VITE_PRODUCT_IMAGE_URL`（`frontend/.env`）为当前统一商品图；留空则使用打包进来的本地图。`VITE_PRODUCT_IMAGE_UNIFORM=false` 改为展示各甜品自己上传的图片；可选 `VITE_PRODUCT_IMAGE_FOCUS` 调整取景焦点。
@@ -133,17 +141,16 @@ server {
 
 ## 7. 就绪评估
 
-### 已具备（已实测）
-- 鉴权：上传接口匿名绕过（`/upload;.png`）已封堵；上传需甜品/员工编辑权限、按文件魔数识别类型；员工密码哈希不再出现在接口响应与日志中；**角色与账号存在性以数据库为准**（删除员工后其旧 token 立即 401，降级角色 30 秒内生效）；登录限流不再信任伪造的 XFF；CORS 不再对任意来源开放。
-- 一致性：订单状态×库存×积分的规则统一（`OrderStatus` 与订单事件，见 ARCHITECTURE.md §2.5）；订单号唯一索引 + 冲突重试。
-- 可靠性：Redis 缓存真正生效且故障时熔断降级；非法请求返回 4xx 而非 500。
-- 运行时：JDK 21 LTS（原阻断项「JDK 22 非 LTS」已解决）。
-- 测试：后端 105 个用例全部通过，且只使用 H2（`TestDatabaseGuard` 禁止连接真实库）；模块依赖方向由 `ModuleBoundaryTest` 校验；前端 lint 0 error、生产构建通过，浏览器端到端冒烟（商城下单全流程 + 工作台全部页面）通过。
+### 已具备（M1 内部试点基线已实测）
+- 鉴权与最小权限：上传接口匿名绕过（`/upload;.png`）已封堵；上传需甜品/员工编辑权限、按文件魔数识别类型；员工密码哈希不再出现在接口响应与日志中；**角色与账号存在性以数据库为准**（删除员工后其旧 token 立即 401，降级角色 30 秒内生效）；新员工按职位仅分配最小权限角色（`DefaultRolePolicy`，绝不自动获得 `super_admin`），非 `super_admin` 禁止修改或删除超级管理员，且禁止删除最后一位有效超级管理员；`rbac_init.sql` 仅含可重复执行的参考数据，管理员引导与灰度退出均归入 `sql/ops/` 受控执行。
+- 订单与库存完整性：员工代客下单（`POST /orders`）与商城结算共用 `CheckoutService`（服务端核价、校验在售与数量上限、同一事务原子扣库存）；`PUT /orders` 仅允许修改进行中订单的联系信息，禁止篡改明细、金额、订单号与状态；甜品编辑引入 `expectedStock` 乐观校验避免旧库存覆盖并发扣减；取消订单仅对已扣库存的 JSON 明细回补，状态流转与积分联动原子一致。
+- 顾客公开接口防护与运维安全：`/login` 与 `/mobile/**` 敏感接口按 IP 与手机号限流（单实例进程内计数），会员资料与积分流水响应已最小化并脱敏；员工密码迁移（`migration` profile）改为无 Web 服务、无 SQL 日志、按 `preview / execute / verify` 三阶段自动退出的一次性命令。
+- 可靠性与自动化门禁：Redis 缓存故障时熔断降级；非法请求返回 4xx 而非 500；JDK 21 LTS；后端测试通过 `TestDatabaseGuard` 强制隔离在 H2 内存库并禁止连接真实 OSS / Redis；GitHub Actions CI 覆盖后端测试、前端类型检查、ESLint 与生产构建。
 
-### 生产阻断项（需要决策或额外开发）
-1. **会员身份只靠手机号**：H5 无短信验证，知道手机号即可查看会员资料、兑换积分（已加"会员 ID+手机号匹配"，仅提高门槛）。上线前应接入短信验证码或微信登录。
-2. **没有支付**：订单直接进入"待接单"，没有真实收款环节；对公众开放前需接入支付并定义"待支付"超时取消（模块规划见 ARCHITECTURE.md §4）。
-3. **角色治理未收尾**：前端已按权限码隐藏无权限的菜单、页面与操作，后端仍强校验；但没有角色管理界面（调整角色只能改库），灰度期全员 `super_admin` 的退出 SQL 尚未执行（见 `backend/sql/schema/rbac_init.sql` 文末）——不执行它，所有人在界面上仍等同于店长权限；且该 SQL 现有写法会把没有 job 的管理员一并降级，执行前需改写。新员工默认角色集中在 `RoleAssignmentServiceImpl`，灰度退出前应改为按职位映射。
+### 对公众开放前的生产阻断项（M2+ 规划）
+1. **顾客身份认证尚未建立（M2）**：顾客端仍无登录体系，会员中心与查单虽已增加 IP + 手机号双维度限流与响应字段裁剪，但知道他人手机号仍可查看脱敏后的积分与可用券概览、发起积分兑券。对公网开放前必须接入短信验证码或微信登录。
+2. **尚未接入在线支付**：订单提交后直接进入「待接单」，无真实收款与超时未付自动释放库存闭环；对公众开放前需接入支付模块（规划见 ARCHITECTURE.md §4）。
+3. **存量库 RBAC 灰度退出需由运维执行**：仓库已提供安全的 `backend/sql/ops/rbac_grey_exit.sql` 与回滚方案，若目标环境此前导入过全员 `super_admin` 灰度绑定，上线内部试点前须由负责人备份后显式填写 `@keep_admins` 执行退出并用 `rbac_check.sql` 验收。
 
 ### 建议（非阻断）
 - 登录 token 存于 localStorage，任何 XSS 都能窃取；中期可改为 HttpOnly Cookie + CSRF 防护。

@@ -3,6 +3,7 @@ package com.sweeten.catalog.service;
 import com.sweeten.catalog.mapper.DessertMapper;
 import com.sweeten.catalog.model.Dessert;
 import com.sweeten.catalog.model.DessertQueryParam;
+import com.sweeten.common.exception.BusinessException;
 import com.sweeten.common.exception.DuplicateException;
 import com.sweeten.common.exception.NotFoundException;
 import com.sweeten.common.paging.PageHelperUtils;
@@ -64,10 +65,19 @@ public class DessertServiceImpl implements DessertService {
     @CacheEvict(value = "dessert:list", allEntries = true)
     public void update(Dessert dessert) {
         dessert.setUpdateTime(LocalDateTime.now());
+        int rows;
         try {
-            dessertMapper.updateById(dessert);
+            rows = dessertMapper.updateById(dessert);
         } catch (DuplicateKeyException e) {
             throw new DuplicateException("甜品名称「" + dessert.getName() + "」已存在");
+        }
+        if (rows == 0) {
+            Dessert current = dessertMapper.getById(dessert.getId());
+            if (current == null) {
+                throw new NotFoundException("甜品", dessert.getId());
+            }
+            // 带 expectedStock 的修改：库存在表单打开后被下单扣减 / 取消回补改变了，拒绝用旧值覆盖
+            throw new BusinessException("库存已发生变化（当前 " + current.getStock() + " 件），请刷新后重新填写库存再保存");
         }
     }
 
@@ -105,12 +115,18 @@ public class DessertServiceImpl implements DessertService {
     @Override
     @CacheEvict(value = "dessert:list", allEntries = true)
     public boolean deductStock(Integer id, Integer qty) {
+        if (id == null || qty == null || qty < 1) {
+            return false;
+        }
         return dessertMapper.deductStock(id, qty) > 0;
     }
 
     @Override
     @CacheEvict(value = "dessert:list", allEntries = true)
     public void restoreStock(Integer id, Integer qty) {
+        if (id == null || qty == null || qty < 1) {
+            return;
+        }
         dessertMapper.restoreStock(id, qty);
     }
 }

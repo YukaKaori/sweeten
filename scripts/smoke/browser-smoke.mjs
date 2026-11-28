@@ -5,9 +5,10 @@
 // 前提：
 //   1. 后端已启动并连接用 init_all.sql 建出的本地 / 一次性数据库（需要演示商品与 admin / 123456）；
 //   2. 前端以生产构建运行：cd frontend && npm run build && npx vite preview（/api 按 vite.config.js 代理到后端）；
-//   3. 已安装 puppeteer-core（尚未列为项目依赖）：cd frontend && npm i -D puppeteer-core；
-//      Chrome 路径可用 CHROME_PATH 指定。
+//   3. 已安装 puppeteer-core（已在 frontend/package.json devDependencies 中声明）：cd frontend && npm ci；
+//      Chrome 路径可用 CHROME_PATH 指定，未指定时按平台自动查找常见安装位置。
 // 会写数据：下一笔测试订单、注册一个随机手机号的测试会员。只允许指向本机地址。
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
 
 const BASE = process.env.SWEETEN_WEB || 'http://127.0.0.1:4173'
@@ -19,10 +20,24 @@ let puppeteer
 try {
   puppeteer = createRequire(new URL('../../frontend/package.json', import.meta.url))('puppeteer-core')
 } catch {
-  console.error('未找到 puppeteer-core：请先在 frontend/ 执行 npm i -D puppeteer-core')
+  console.error('未找到 puppeteer-core：请先在 frontend/ 执行 npm ci')
   process.exit(2)
 }
-const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].filter(Boolean)
+const CHROME = CHROME_CANDIDATES.find((p) => fs.existsSync(p))
+if (!CHROME) {
+  console.error('未找到 Chrome / Chromium 可执行文件，请通过环境变量 CHROME_PATH 指定路径')
+  process.exit(2)
+}
 
 let pass = 0
 let fail = 0
@@ -30,7 +45,14 @@ const check = (name, ok, detail = '') => {
   if (ok) { pass++; console.log(`  ok   ${name}`) } else { fail++; console.log(`  FAIL ${name} ${detail}`) }
 }
 
-const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-first-run', '--no-default-browser-check'] })
+const launchArgs = [
+  '--no-first-run',
+  '--no-default-browser-check',
+  ...(process.platform === 'linux' && process.env.CI
+    ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+    : []),
+]
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: launchArgs })
 const page = await browser.newPage()
 await page.setViewport({ width: 1366, height: 900 })
 const problems = []
